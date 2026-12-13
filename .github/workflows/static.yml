@@ -1,0 +1,53 @@
+name: Publish Mojian
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+      - name: Check and unpack the public reader
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          from xml.etree import ElementTree as ET
+          root = Path('_site')
+          with ZipFile('mojian-public.zip') as bundle:
+              for path in map(Path, bundle.namelist()):
+                  assert not path.is_absolute() and '..' not in path.parts
+                  assert path.parts[0] not in {'editor', 'api', 'downloads', 'online', 'content', 'server', '.git', '.github'}
+              bundle.extractall(root)
+          for key in ['index.html', 'topics.html', 'reading.html', 'assets/reader-index.js', 'robots.txt', 'sitemap.xml']:
+              assert (root / key).is_file(), key
+          assert any((root / 'media/music').glob('*.mp3'))
+          prefix = 'https://yuaner163.github.io/mojian/'
+          urls = [e.text for e in ET.parse(root / 'sitemap.xml').findall('.//{*}loc')]
+          assert prefix in urls and len(urls) == len(set(urls))
+          for url in urls:
+              assert url.startswith(prefix) and (root / (url[len(prefix):] or 'index.html')).is_file(), url
+          print(len(urls), 'canonical URLs verified')
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
